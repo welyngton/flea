@@ -18,7 +18,8 @@ const FOE = {
 };
 
 export class World {
-  constructor(save) {
+  constructor(save, known = []) {
+    this.known = new Set(known); this.best = 0; this.still = 0; this.tip = null; this.fight = 0; this.moved = 0;
     this.L = buildLevel();
     this.t = 0;
     this.events = [];
@@ -69,7 +70,7 @@ export class World {
       if (d.x1 < c.x) { b.dead = b.gone = true; this.maxHp++; if (d.gift) this.can[d.gift] = true; }
       return b;
     });
-    this.boss = null;
+    this.boss = null; this.fight = 0;
     this.foes = L.foes.map((f) => ({
       ...f, ...FOE[f.type], x0: f.x, y0: f.y, dir: -1, t: (f.x % 97) / 30, vx: 0, vy: 0, alive: true,
     }));
@@ -127,12 +128,15 @@ export class World {
     }
     if (inp.jumpP) p.buf = 0.14; else p.buf = Math.max(0, p.buf - DT);
     if (Math.abs(inp.x) > 0.25 && p.mode !== 'sling') p.face = Math.sign(inp.x);
+    const px = p.x;
     this[p.mode](inp);
+    if (p.on && (this.moved += Math.abs(p.x - px)) > 160) this.learn('move');
     if (p.mode === 'free') this.tryGrab(inp);
     this.contacts(inp);
     this.stepFoes(inp);
     this.stepBoss(inp);
     this.progress();
+    this.guide();
   }
 
   free(inp) {
@@ -148,10 +152,10 @@ export class World {
       else p.vx = toward(p.vx, f * RUN, (f ? 1250 : 420) * DT);
     }
     if (p.buf > 0) {
-      if (p.coyote > 0) { p.vy = -JUMP; p.on = false; p.coyote = 0; p.buf = 0; p.cut = true; this.emit('jump', { x: p.x, y: p.y }); }
+      if (p.coyote > 0) { p.vy = -JUMP; p.on = false; p.coyote = 0; p.buf = 0; p.cut = true; this.learn('jump'); this.emit('jump', { x: p.x, y: p.y }); }
       else if (p.air2 && p.t > 0.12) {
         p.vy = -DJUMP; p.air2 = false; p.buf = 0; p.cut = true; p.launched = 0; p.guided = 0;
-        this.emit('double', { x: p.x, y: p.y });
+        this.learn('double'); this.emit('double', { x: p.x, y: p.y });
       }
     }
     if (!inp.jump && p.cut && p.vy < -260) p.vy = -260;   // salto curto ao soltar
@@ -161,7 +165,7 @@ export class World {
     const d = this.L.drafts.find((q) => p.x > q.x && p.x < q.x + q.w && p.y < q.y0 && p.y > q.y1 - 60);
     p.glide = !p.on && this.can.glide && inp.jump && (p.vy > 0 || !!d);
     if (d && !p.on) {
-      if (p.glide) { p.vy = toward(p.vy, p.y > d.y1 ? -270 : 20, 2300 * DT); g = 0; }
+      if (p.glide) { this.learn('glide'); p.vy = toward(p.vy, p.y > d.y1 ? -270 : 20, 2300 * DT); g = 0; }
       else g *= 0.6;
     }
     p.vy = Math.min(p.vy + g * DT, p.glide ? 105 : 760);
@@ -223,7 +227,7 @@ export class World {
         const ss = Math.min(r.L, h / Math.max(0.6, 1 - (1 - Math.cos(r.th)) * Math.min(1, h / r.L))), { x, y } = ropePt(r, ss);
         if (Math.hypot(x - hx, y - hy) < 25) {
           p.mode = 'rope'; p.ref = r; p.s = Math.min(ss, r.L - 6); p.on = false; p.t = 0; p.buf = 0;
-          this.emit('grab', { x, y }); return;
+          this.learn('hang'); this.emit('grab', { x, y }); return;
         }
       }
       for (const q of L.poles) {
@@ -279,6 +283,7 @@ export class World {
   pole(inp) {
     const p = this.p, q = p.ref;
     p.s = clamp(p.s - (Math.abs(inp.y) > 0.35 ? inp.y : 0) * 175 * DT, 22, q.H - 2);
+    if (p.s > 200) this.learn('climb');
     q.sway = toward(q.sway, p.face * 16 * (p.s / q.H), 40 * DT);
     const t = polePt(q, p.s);
     p.x = t.x - p.face * 5; p.y = t.y + 16;
@@ -302,7 +307,7 @@ export class World {
       l.done = true; this.release(); p.vy = -240; p.vx = l.dir * -40;
       if (l.gate != null) { const g = this.L.gates[l.gate]; g.go = true; this.emit('gate', { x: g.x, y: l.y }); }
       if (l.ball != null) { l.back = 3.4; const b = this.boss; if (b?.balls) b.balls[l.ball].go = true; }
-      this.emit('lever', { x: l.x, y: l.y });
+      this.learn('lever'); this.emit('lever', { x: l.x, y: l.y });
     }
   }
 
@@ -315,7 +320,7 @@ export class World {
     if (p.buf > 0 && k > 0.6) {
       this.release(); v.cool = 0.9; v.snap = 1; p.buf = 0; p.cut = false; p.t = 0;
       p.vx = (v.tx - p.x) / v.T; p.vy = (v.ty - p.y - 0.5 * GRAV * v.T * v.T) / v.T;
-      p.guided = v.T - 0.02; p.launched = v.T + 0.3;
+      this.learn('vault'); p.guided = v.T - 0.02; p.launched = v.T + 0.3;
       this.emit('sling', { x: p.x, y: p.y });
     } else if (p.buf > 0) p.buf = 0.14;
     else if (inp.y > 0.8 && p.t > 0.7) { this.release(); v.cool = 0.9; }
@@ -349,7 +354,7 @@ export class World {
     if (p.buf > 0 && k > 0.55) {
       p.x = s.x; p.y = s.y + 14;
       this.release(); s.cool = 1; s.twang = 1; s.px = s.py = 0;
-      p.vx = v.vx; p.vy = v.vy; p.launched = 1.6; p.buf = 0; p.cut = false; p.t = 0;
+      this.learn('sling'); p.vx = v.vx; p.vy = v.vy; p.launched = 1.6; p.buf = 0; p.cut = false; p.t = 0;
       this.emit('sling', { x: p.x, y: p.y });
     } else if (k <= 0.55 && p.buf > 0) p.buf = 0.14;
     if (inp.y > 0.8 && p.t > 0.6 && p.free) { p.drop = (p.drop || 0) + DT; if (p.drop > 0.5) { this.release(); s.cool = 1; s.px = s.py = 0; p.drop = 0; } } else p.drop = 0;
@@ -362,7 +367,7 @@ export class World {
     if (p.t > 0.17) {
       this.release(); s.cool = 0.4;
       p.vy = -s.v; p.vx = 60 * s.dir; p.launched = 0; p.cut = false; p.t = 0;
-      this.emit('spring', { x: p.x, y: p.y });
+      this.learn('spring'); this.emit('spring', { x: p.x, y: p.y });
     }
   }
 
@@ -416,6 +421,31 @@ export class World {
     }
     if (p.x > L.end - 6 && !p.on && p.y < L.endY + 60 && !this.won) { this.won = true; this.emit('end', p); }
   }
+
+  learn(k) { if (!this.known.has(k)) { this.known.add(k); this.emit('learn'); } }
+
+  // Dicas: cada uma só até o gesto ser feito pela primeira vez. Depois disso,
+  // só quando o jogador passa um bom tempo sem avançar.
+  guide() {
+    const p = this.p, L = this.L;
+    this.tip = null;
+    if (p.x > this.best + 30) { this.best = p.x; this.still = 0; } else this.still += DT;
+    if (this.boss && !this.boss.dead) { this.fight += DT; this.still = 0; return; }
+    this.fight = 0;
+    if (this.gift && !this.known.has(this.gift) && (this.giftT += DT) < 9) { this.tip = { type: this.gift, x: p.x, y: p.y - 96 }; return; }
+    const h = L.hints.find((q) => !this.known.has(q.type) && Math.abs(q.x - p.x) < 300 && Math.abs(q.y - p.y) < 420);
+    if (h) { this.tip = h; return; }
+    if (this.still < 9 || p.x > L.hair.x0) return;
+    const near = (a, type, X = (q) => q.x, Y = (q) => q.y) => a.filter((q) => X(q) > p.x - 160 && X(q) < p.x + 460 && Math.abs(Y(q) - p.y) < 520).map((q) => ({ type, d: Math.abs(X(q) - p.x), x: clamp(X(q), p.x - 120, p.x + 150) }));
+    const c = [
+      ...near(L.levers.filter((l) => !l.done && l.gate != null), 'lever'), ...near(L.vaults, 'vault'), ...near(L.slings.filter((s) => !s.track), 'sling'),
+      ...near(L.springs, 'spring'), ...near(L.poles, 'climb', undefined, (q) => q.by - q.H / 2), ...near(L.ropes, 'hang', (q) => q.ax, (q) => q.ay + q.L),
+      ...(this.can.glide ? near(L.drafts, 'glide', (q) => q.x + 40, () => p.y) : []),
+    ].sort((a, b) => a.d - b.d)[0];
+    this.tip = { type: c ? c.type : this.can.double ? 'double' : 'jump', x: c ? c.x : p.x, y: p.y - 120 };
+  }
+  // Seta sobre o ponto fraco do chefe: demora a aparecer.
+  get mark() { return this.fight > (this.known.has(`boss-${this.boss?.type}`) ? 18 : 6); }
 
   stepFoes(inp) {
     const p = this.p;
@@ -476,7 +506,7 @@ export class World {
     if (b?.dead && b.t > 1.6) {
       b.gone = true; this.boss = null; this.maxHp++; p.hp = this.maxHp;
       if (b.gift) { this.can[b.gift] = true; p.air2 = this.can.double; }
-      this.emit('gift', { gift: b.gift, x: p.x, y: p.y });
+      this.gift = b.gift; this.giftT = 0; this.emit('gift', { gift: b.gift, x: p.x, y: p.y });
     }
   }
 }

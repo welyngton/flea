@@ -84,7 +84,7 @@ export class Renderer {
     this.cv = cv; this.c = cv.getContext('2d', { alpha: false });
     this.tiles = []; this.glow = glowSprite(128); this.setRed(new URLSearchParams(location.search).get('cor'));
     this.parts = []; this.shake = 0; this.flash = 0; this.fade = 1; this.zoom = 1; this.q = 1;
-    this.cam = { x: 0, y: 0 }; this.ref = 0; this.t = 0; this.gift = null;
+    this.cam = { x: 0, y: 0 }; this.ref = 0; this.t = 0;
     // raio de luz com bordas suaves: gaussiana que se abre para cima
     this.ray = canvas(192, 256); { const q = this.ray.getContext('2d'), d = q.createImageData(192, 256); for (let y = 0; y < 256; y++) { const u = 1 - y / 255, w = 6 + u * 30, f = Math.min(1, u * 12) * (0.75 + 0.25 * (1 - u)); for (let x = 0; x < 192; x++) { const i = (y * 192 + x) * 4; d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; d.data[i + 3] = 190 * f * Math.exp(-(((x - 96) / w) ** 2)); } } q.putImageData(d, 0, 0); }
     const g = canvas(160, 160), gc = g.getContext('2d'), d = gc.createImageData(160, 160);
@@ -124,7 +124,7 @@ export class Renderer {
   snap(w) { this.cam.x = Math.max(w.p.x + 60, (this.vw || this.baseW) / 2 + 24); this.cam.y = w.p.y - 60; this.ref = this.cam.y; this.look = 60; }
 
   update(w, dt) {
-    this.t += dt;
+    this.t += dt; this.marks = w.mark;
     const p = w.p, b = w.boss;
     this.shake = Math.max(0, this.shake - dt * 2.4); this.flash = Math.max(0, this.flash - dt * 2); this.fade = Math.max(0, this.fade - dt * 1.4);
     const small = Math.min(this.baseW, this.baseH) < 520;
@@ -148,7 +148,9 @@ export class Renderer {
     this.ref = lerp(this.ref, this.cam.y, 1 - Math.exp(-dt * 0.8));
     for (const q of this.parts) { q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += q.g * dt; q.vx *= 1 - dt * q.k; }
     this.parts = this.parts.filter((q) => q.t < q.l);
-    if (this.gift) { this.gift.t += dt; if (this.gift.t > 7) this.gift = null; }
+    // a dica entra e sai devagar; troca só depois de sumir
+    this.tipA ??= 0; const same = w.tip && this.cue?.type === w.tip.type;
+    if (w.tip && (same || this.tipA <= 0)) { this.cue = { ...w.tip }; this.tipA = Math.min(1, this.tipA + dt * 1.6); } else this.tipA = Math.max(0, this.tipA - dt * 2.2);
   }
 
   puff(x, y, n, o = {}) {
@@ -170,7 +172,7 @@ export class Renderer {
       quake: () => { P(18, { up: 1, v: 170, w: 90, r: 4, g: 400 }); this.shake = Math.max(this.shake, 0.45 * e.v); },
       clang: () => P(8, { white: 1, v: 150 }), crush: () => { this.shake = 0.9; }, bosshit: () => { P(26, { v: 260, g: 500, r: 4 }); this.flash = 0.35; this.shake = 0.6; },
       bossdie: () => { P(80, { v: 420, g: 260, r: 5, l: 1.8, w: 120 }); this.flash = 0.8; this.shake = 1; },
-      gift: () => { P(40, { v: 150, white: 1, g: -50, l: 1.6 }); this.flash = 0.4; this.gift = { type: e.gift, t: 0 }; },
+      gift: () => { P(40, { v: 150, white: 1, g: -50, l: 1.6 }); this.flash = 0.4; },
     })[e.n]?.();
   }
 
@@ -318,8 +320,7 @@ export class Renderer {
       c.globalAlpha = 0.05 + 0.05 * hash(i); c.drawImage(this.glow, x - 210, g - 50, 420, 84);
     }
     c.globalAlpha = 1;
-    if (kind) for (const h of L.hints) if (vis(h.x, 60)) this.hint(c, h.x, h.y, h.type, clamp(1.5 - Math.abs(h.x - w.p.x) / 330, 0, 1), kind);
-    if (this.gift?.type && !w.boss) this.hint(c, w.p.x, w.p.y - 96, this.gift.type, clamp(Math.min(this.gift.t, 7 - this.gift.t), 0, 1), kind);
+    if (kind && this.tipA > 0 && this.cue) this.hint(c, this.cue.x, this.cue.y, this.cue.type, this.tipA, kind);
     this.health(c, w);
   }
 
@@ -418,7 +419,7 @@ for (let i = 12; i > 0; i--) { const u = i * 56, q = ropePt(r, -u); P.push([q.x 
     const H = y0 - q.y, P = bend(q.x - 10, y0, q.x - 9 * q.dir + q.k * 30 * q.dir, y0 - H * 0.68, x, t.y, 14), e = P[14], f = P[13];
     P.push([e[0] + (e[0] - f[0]) * 0.8, e[1] + (e[1] - f[1]) * 0.8]);
     c.fillStyle = '#000'; c.beginPath(); strand(c, P, clamp(H * 0.09, 15, 27), 2.6); c.fill(); this.shine(c, P.slice(5).map((p) => [p[0] + 1.6, p[1]])); this.tip(c, x, t.y, 1.25);
-    if (held && w.p.t > 0.3) {
+    if (held && w.p.t > (w.known.has('vault') ? 3 : 0.3)) {
       const X = w.p.x, Y = w.p.y, vx = (q.tx - X) / q.T, vy = (q.ty - Y - 750 * q.T * q.T) / q.T; c.fillStyle = '#fff';
       for (let i = 1; i < 12; i++) { const u = i * 0.055 + ((this.t * 0.11) % 0.055); c.globalAlpha = 0.6 * (1 - i / 13); dot(c, X + vx * u, Y - 14 + vy * u + 750 * u * u, 2.3 - i * 0.1); } c.globalAlpha = 1;
     }
@@ -438,7 +439,7 @@ for (let i = 12; i > 0; i--) { const u = i * 56, q = ropePt(r, -u); P.push([q.x 
     const line = () => { c.beginPath(); c.moveTo(s.x - a, s.y - 8); c.quadraticCurveTo((s.x - a + px) / 2, (s.y + py) / 2 + 2, px, py); c.quadraticCurveTo((s.x + a + px) / 2, (s.y + py) / 2 + 2, s.x + a, s.y - 8); c.stroke(); };
     line(); c.strokeStyle = `rgba(255,255,255,${held ? 0.75 : 0.4})`; c.lineWidth = 1; line();
     this.tip(c, s.x - a, s.y - 10); this.tip(c, s.x + a, s.y - 10);
-    if (held && w.p.t > 0.25) {
+    if (held && w.p.t > (w.known.has('sling') ? 3 : 0.25)) {
       const v = w.slingAim(s); c.fillStyle = '#fff';
       for (let i = 1; i < 13; i++) { const q = i * 0.055 + (this.t * 0.11 % 0.055); c.globalAlpha = 0.85 * (1 - i / 14); dot(c, s.x + v.vx * q, s.y + v.vy * q + 750 * q * q, 2.7 - i * 0.12); }
       c.globalAlpha = 1;
@@ -601,7 +602,7 @@ for (let i = 12; i > 0; i--) { const u = i * 56, q = ropePt(r, -u); P.push([q.x 
       if (b.st === 'stuck') this.mark(c, hx, hy - 58);
     });
   }
-  mark(c, x, y) { const o = Math.sin(this.t * 7) * 5; c.strokeStyle = '#fff'; c.lineWidth = 3; c.lineCap = c.lineJoin = 'round'; c.beginPath(); c.moveTo(x - 9, y - 8 + o); c.lineTo(x, y + o); c.lineTo(x + 9, y - 8 + o); c.stroke(); }
+  mark(c, x, y) { if (!this.marks) return; const o = Math.sin(this.t * 7) * 5; c.strokeStyle = '#fff'; c.lineWidth = 3; c.lineCap = c.lineJoin = 'round'; c.beginPath(); c.moveTo(x - 9, y - 8 + o); c.lineTo(x, y + o); c.lineTo(x + 9, y - 8 + o); c.stroke(); }
   beetle(c, b) {
     this.bossFx(c, b, () => {
       const fl = b.st === 'flip' || (b.dead), d = b.dir, x = b.x, sh = b.st === 'paw' ? Math.sin(b.t * 40) * 3 : 0, w = b.st === 'charge' ? b.t * 26 : b.st === 'paw' ? b.t * 14 : 0;

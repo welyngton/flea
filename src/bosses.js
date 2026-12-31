@@ -32,6 +32,7 @@ function hit(w, b, inp) {
   b.hp--; b.inv = 1.1; b.flash = 0.25;
   w.bounce(520, inp);
   w.p.inv = Math.max(w.p.inv, 0.7);
+  w.learn(`boss-${b.type}`); w.fight = 0;
   w.emit('bosshit', { x: w.p.x, y: w.p.y });
   if (b.hp <= 0) { b.dead = true; go(b, 'dead'); w.emit('bossdie', { x: b.x, y: b.y - 40, type: b.type }); }
   return true;

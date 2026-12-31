@@ -5,6 +5,6 @@
   "type": "module",
   "scripts": {
     "start": "python3 -m http.server 8080",
-    "test": "node tests/bot.mjs"
+    "test": "node tests/tips.mjs && node tests/bot.mjs"
   }
 }

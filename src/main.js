@@ -10,6 +10,8 @@ const R = new Renderer(game), S = new Sound(), I = new Input($('#pad'), $('#stic
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
 const store = (v) => { try { v ? localStorage.setItem(KEY, JSON.stringify(v)) : localStorage.removeItem(KEY); } catch { /* modo privado */ } };
 
+const tips = () => { try { return JSON.parse(localStorage.getItem('cteno.tips')) || []; } catch { return []; } };
+
 let mode = 'title', paused = false, w = null, end = null, acc = 0, last = 0, titleT = 0;
 
 function size() {
@@ -21,12 +23,12 @@ new ResizeObserver(size).observe(game); addEventListener('orientationchange', si
 
 function setMode(m) { mode = m; app.dataset.mode = m; I.endAll(); I.take(); }
 function title() {
-  const sv = load(); w = new World(sv?.cp ? sv : null); end = null; R.parts = []; R.gift = null; R.snap(w); R.fade = 1;
+  const sv = load(); w = new World(sv?.cp ? sv : null, tips()); end = null; R.parts = []; R.snap(w); R.fade = 1;
   $('#continue').hidden = !sv?.cp; $('#new').querySelector('span').textContent = sv?.cp ? 'recomeçar' : 'começar'; setMode('title'); titleT = 0;
 }
 function begin(cont) {
-  S.start(); if (!cont) { store(null); w = new World(); }
-  w.events.length = 0; R.snap(w); R.fade = 1; R.gift = null; R.parts = []; acc = 0; setPause(false); setMode('play'); document.activeElement?.blur();
+  S.start(); if (!cont) { store(null); w = new World(null, tips()); }
+  w.events.length = 0; R.snap(w); R.fade = 1; R.parts = []; acc = 0; setPause(false); setMode('play'); document.activeElement?.blur();
 }
 function setPause(p) { paused = p; app.classList.toggle('paused', p); I.keys.clear(); I.endAll(); S.pause(p); if (p) $('#resume').focus(); else document.activeElement?.blur(); }
 
@@ -50,6 +52,7 @@ addEventListener('pagehide', () => mode === 'play' && store(w.save()));
 function events() {
   for (const e of w.events) {
     R.event(e, w); S.event(e);
+    if (e.n === 'learn') { try { localStorage.setItem('cteno.tips', JSON.stringify([...w.known])); } catch { /* modo privado */ } }
     if (e.n === 'check' || e.n === 'gift') store(w.save());
     if (e.n === 'hurt' || e.n === 'die') navigator.vibrate?.(40); if (e.n === 'bosshit' || e.n === 'sling') navigator.vibrate?.(18);
     if (e.n === 'end') { end = new Ending(R); setMode('ending'); store(null); $('#tally').textContent = `${w.drops.size} / ${w.L.drops.length}`; }
