@@ -1,0 +1,51 @@
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#000;color:#fff;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body{position:fixed;inset:0;font:300 17px/1.4 "Avenir Next","Segoe UI",system-ui,sans-serif}
+[hidden]{display:none!important}
+#app{position:absolute;inset:0;--l:max(18px,env(safe-area-inset-left));--r:max(18px,env(safe-area-inset-right));--t:max(12px,env(safe-area-inset-top));--b:max(22px,env(safe-area-inset-bottom))}
+#game{position:absolute;inset:0;width:100%;height:100%;display:block}
+#pad{position:absolute;inset:0;display:none}
+[data-mode=play] #pad{display:block}
+
+#stick,#jump{position:absolute;width:104px;height:104px;border-radius:50%;border:1.5px solid #fff;opacity:.2;transition:opacity .25s;pointer-events:none;display:none}
+@media (any-pointer:coarse){#stick,#jump{display:grid;place-items:center}}
+#stick{left:calc(var(--l) + 70px);bottom:var(--b);transform:translateX(-50%)}
+#stick i{width:44px;height:44px;border-radius:50%;background:#fff}
+#stick.on{opacity:.5;transform:translate(-50%,-50%)}
+#jump{right:calc(var(--r) + 14px);bottom:var(--b);width:88px;height:88px}
+#jump.on{opacity:.6;background:rgba(255,255,255,.35)}
+svg{width:26px;height:26px;fill:none;stroke:#fff;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+
+button{appearance:none;background:none;border:0;color:inherit;font:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:1.5px solid #fff;outline-offset:3px;border-radius:6px}
+#bar{position:absolute;top:var(--t);right:var(--r);display:flex;gap:2px;opacity:.55}
+#bar button{width:46px;height:46px;display:grid;place-items:center}
+#bar button:hover{opacity:1}
+#pause{visibility:hidden}[data-mode=play] #pause{visibility:visible}
+[data-mode=ending] #bar{opacity:.25}
+#mute .x,.muted #mute .w{display:none}.muted #mute .x{display:block}
+
+section{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:clamp(18px,5vmin,48px);text-align:center;padding:var(--t) var(--r) var(--b) var(--l);pointer-events:none}
+section button{pointer-events:auto}
+[data-mode=title] #title,[data-mode=fim] #fim,.paused #paused{display:flex}
+#title{justify-content:space-evenly;background:radial-gradient(closest-side at 50% 50%,rgba(0,0,0,.42),rgba(0,0,0,.3))}
+h1{font-weight:200;font-size:clamp(54px,17vmin,150px);line-height:1;letter-spacing:.34em;margin-right:-.34em;text-transform:lowercase;text-shadow:0 0 40px rgba(0,0,0,.75),0 0 8px rgba(0,0,0,.5);animation:in 3s ease-out}
+h2{font-weight:200;font-size:clamp(40px,11vmin,90px);letter-spacing:.4em;margin-right:-.4em}
+.menu{display:flex;flex-direction:column;gap:6px}
+.menu button{min-width:220px;min-height:50px;padding:10px 26px;letter-spacing:.16em;font-size:18px;text-shadow:0 0 14px #000,0 0 4px #000}
+.menu button span{border-bottom:1px solid transparent;padding-bottom:3px}
+.menu button:hover span,.menu button:first-child:not([hidden]) span{border-color:rgba(255,255,255,.75)}
+#paused{background:rgba(0,0,0,.66);z-index:2}
+#fim{background:#000;animation:in 2.5s}
+#fim p{display:flex;align-items:center;gap:12px;letter-spacing:.12em;font-variant-numeric:tabular-nums}
+#fim p i{width:9px;height:9px;border-radius:50%;background:#fff;box-shadow:0 0 16px 4px rgba(255,255,255,.5)}
+@keyframes in{from{opacity:0}}
+
+/* Dobrável semiaberto na horizontal: jogo na metade de cima, controles na de baixo. */
+@media (vertical-viewport-segments:2){
+  #game,#title,#fim,#paused{height:env(viewport-segment-height 0 0,50%);bottom:auto}
+  #pad{top:env(viewport-segment-top 0 1,50%)}
+}
+/* Dobrável aberto como livro: controles longe da dobra. */
+@media (horizontal-viewport-segments:2){.menu{transform:translateX(calc(env(viewport-segment-width 0 0,0px) * -.5))}}
+@media (max-height:430px){#title{justify-content:center;gap:16px}h1{font-size:68px}.menu button{min-height:44px;padding:6px 20px}}
