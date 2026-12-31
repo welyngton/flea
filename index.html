@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=overlays-content">
+<title>Cteno</title>
+<meta name="description" content="Uma aventura em preto e branco: atravesse um mundo de pelos sendo muito, muito pequeno.">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta property="og:title" content="Cteno">
+<meta property="og:description" content="Atravesse um mundo de pelos sendo muito, muito pequeno.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app" data-mode="title">
+  <canvas id="game" aria-label="Cteno, jogo de plataforma"></canvas>
+  <div id="pad" aria-hidden="true">
+    <div id="stick"><i></i></div>
+    <div id="jump"><svg viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></svg></div>
+  </div>
+  <nav id="bar">
+    <button id="mute" aria-label="Som"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5V5.5L7.5 9.5z"/><path class="w" d="M15.5 9a4.2 4.2 0 010 6M18 6.5a7.8 7.8 0 010 11"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+    <button id="full" aria-label="Tela cheia"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+    <button id="pause" aria-label="Pausar"><svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg></button>
+  </nav>
+  <section id="title">
+    <h1>Cteno</h1>
+    <div class="menu"><button id="continue" hidden><span>continuar</span></button><button id="new"><span>começar</span></button></div>
+  </section>
+  <section id="paused" aria-label="Pausa">
+    <div class="menu"><button id="resume"><span>continuar</span></button><button id="quit"><span>sair</span></button></div>
+  </section>
+  <section id="fim">
+    <h2>fim</h2>
+    <p><i></i><span id="tally"></span></p>
+    <div class="menu"><button id="again"><span>voltar ao início</span></button></div>
+  </section>
+</main>
+<noscript>Este jogo precisa de JavaScript.</noscript>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
