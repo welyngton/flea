@@ -98,7 +98,7 @@ export class Renderer {
       return o;
     });
   }
-  setRed(n) { this.red = REDS[n] || REDS.brasa; this.mist = glowSprite(64, 0, this.red.mist); }
+  setRed(n) { this.red = REDS[n] || REDS.escuro; this.mist = glowSprite(64, 0, this.red.mist); }
   // Brasa em névoa: um miolo pequeno dentro de fumaça vermelha que respira.
   ember(c, x, y, r, a = 1, seed = 0) {
     const t = this.t * 0.9 + seed; const R = this.red;
