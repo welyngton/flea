@@ -14,6 +14,7 @@ export function bot() {
     } else if (p.mode === 'pole') {
       y = -1; x = 1; if (p.s > p.ref.H - (w.ground(p.ref.x) == null ? 150 : 30)) tap(0.35);
     } else if (p.mode === 'sling') { x = 0; if (p.t > 0.7) tap(0.1); }
+    else if (p.mode === 'vault') { x = 1; if (p.t > 0.5) tap(0.1); }
     else if (p.mode === 'lever' || p.mode === 'spring') x = 0;
     else if (b) [x, y] = fight(w, b, p, tap);
     else if (lv) {
@@ -25,13 +26,11 @@ export function bot() {
       const g1 = w.ground(p.x + 26), g2 = w.ground(p.x + 48);
       const wall = g1 != null && p.y - g1 > 12 || g2 != null && p.y - g2 > 40;
       const pit = g1 == null;
-      const plat = L.plats.some((q) => p.x + 22 > q.x && p.x + 22 < q.x + q.w && Math.abs(q.y - p.y) < 10);
       const foe = w.foes.some((e) => e.alive && near(e) && Math.abs(e.y - p.y) < 70);
+      const vt = L.vaults.some((v) => near(v) && v.cool <= 0 && Math.abs(v.y - p.y) < 150);
       const sl = L.slings.find((s) => !s.track && near(s) && Math.abs(s.y - p.y) < 130);
-      const over = !p.on && L.plats.find((q) => p.x > q.x + 8 && p.x < q.x + q.w - 4 && q.y > p.y - 4 && q.y - p.y < 230 && (w.ground(p.x) ?? 1e9) > q.y);
-      if (over) x = p.x > over.x + over.w * 0.45 ? -0.4 : 0.4;
-      if (over && p.vy > -200) return { x, y, jump: (prev = false), jumpP: false };
-      if (p.on) { if ((pit && !plat) || wall || foe || sl || L.burrs.some(near)) tap(0.42); }
+      if (p.on) { if (pit || wall || foe || sl || vt || L.burrs.some(near)) tap(0.42); }
+      else if (p.guided > 0) { /* em voo */ }
       else if (d && w.can.glide) { if (!prev || jumpT > 0) jumpT = Math.max(jumpT, 0.1); jump = true; }
       else if (p.air2 && p.vy > 60 && p.launched <= 0 && (w.ground(p.x) == null || wall)) tap(0.35);
       if (!p.on && !p.air2 && w.can.glide && p.vy > 0 && w.ground(p.x) == null) jump = true;

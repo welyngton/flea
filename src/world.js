@@ -13,7 +13,7 @@ const toward = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 const FOE = {
   mite: { w: 26, h: 18, sp: 42 }, larva: { w: 46, h: 14, sp: 18 },
   hopper: { w: 24, h: 24, sp: 0 }, louse: { w: 24, h: 26, sp: 0 },
-  fly: { w: 26, h: 18, sp: 0 }, beetle: { w: 40, h: 24, sp: 62 },
+  mosq: { w: 26, h: 22, sp: 0 }, beetle: { w: 40, h: 24, sp: 62 },
   tick: { w: 34, h: 22, sp: 26 },
 };
 
@@ -76,6 +76,7 @@ export class World {
     for (const r of L.ropes) { r.amp = r.A; r.cool = 0; r.th = r.A * Math.sin(r.ph); }
     for (const p of L.poles) { p.cool = 0; p.sway = 0; }
     for (const s of L.springs) s.bend = 0;
+    for (const v of L.vaults) { v.k = 0; v.cool = 0; v.snap = 0; }
     for (const s of L.slings) { s.cool = 0; s.px = s.py = 0; }
     for (const l of L.levers) {
       l.cool = 0;
@@ -87,7 +88,7 @@ export class World {
     this.p = {
       x: p0.x, y: this.ground(p0.x), vx: 0, vy: 0, face: 1, mode: 'free', on: true,
       hp: this.maxHp, inv: first ? 0 : 1, coyote: 0, buf: 0, air2: false, launched: 0,
-      glide: false, t: 0, ref: null, s: 0, ang: 0, run: 0, squash: 0,
+      glide: false, t: 0, ref: null, s: 0, guided: 0, ang: 0, run: 0, squash: 0,
     };
     this.safe = { x: this.p.x, y: this.p.y };
     this.emit(first ? 'start' : 'respawn', { x: this.p.x, y: this.p.y });
@@ -99,7 +100,7 @@ export class World {
     p.hp -= dmg;
     this.release();
     p.vx = (p.x < fromX ? -1 : 1) * 260; p.vy = -330; p.on = false;
-    p.inv = 1.8; p.launched = 0;
+    p.inv = 1.8; p.launched = 0; p.guided = 0;
     if (p.hp <= 0) { p.mode = 'dead'; p.t = 0; this.deaths++; this.emit('die', { x: p.x, y: p.y }); }
     else this.emit('hurt', { x: p.x, y: p.y });
   }
@@ -109,7 +110,7 @@ export class World {
     if (p.mode !== 'dead') p.mode = 'free';
     p.ref = null; p.air2 = this.can.double; p.ang = 0; p.glide = false;
   }
-  bounce(v, inp) { const p = this.p; p.vy = -(inp?.jump ? v * 1.3 : v); p.on = false; p.air2 = this.can.double; p.launched = 0; p.squash = 0.2; }
+  bounce(v, inp) { const p = this.p; p.vy = -(inp?.jump ? v * 1.3 : v); p.on = false; p.air2 = this.can.double; p.launched = 0; p.guided = 0; p.squash = 0.2; }
 
   // ---------- passo ----------
   step(inp) {
@@ -139,23 +140,24 @@ export class World {
     let f = Math.abs(inp.x) > 0.25 ? clamp(inp.x * 1.25, -1, 1) : 0;
     if (p.on) {
       p.vx = toward(p.vx, f * RUN, (f ? 1500 : 1900) * DT);
-      p.coyote = 0.11; p.launched = 0; p.air2 = this.can.double; p.glide = false;
+      p.coyote = 0.11; p.launched = 0; p.guided = 0; p.air2 = this.can.double; p.glide = false;
     } else {
       p.coyote -= DT;
-      if (p.launched > 0) { p.launched -= DT; if (f) p.vx = toward(p.vx, f * Math.max(RUN, Math.abs(p.vx)), 330 * DT); }
+      if (p.guided > 0) p.guided -= DT;                   // voo da alavanca: trajetória certa
+      else if (p.launched > 0) { p.launched -= DT; if (f) p.vx = toward(p.vx, f * Math.max(RUN, Math.abs(p.vx)), 330 * DT); }
       else p.vx = toward(p.vx, f * RUN, (f ? 1250 : 420) * DT);
     }
     if (p.buf > 0) {
       if (p.coyote > 0) { p.vy = -JUMP; p.on = false; p.coyote = 0; p.buf = 0; p.cut = true; this.emit('jump', { x: p.x, y: p.y }); }
       else if (p.air2 && p.t > 0.12) {
-        p.vy = -DJUMP; p.air2 = false; p.buf = 0; p.cut = true; p.launched = 0;
+        p.vy = -DJUMP; p.air2 = false; p.buf = 0; p.cut = true; p.launched = 0; p.guided = 0;
         this.emit('double', { x: p.x, y: p.y });
       }
     }
     if (!inp.jump && p.cut && p.vy < -260) p.vy = -260;   // salto curto ao soltar
     if (p.vy > -200) p.cut = false;
 
-    let g = p.vy > 0 ? GRAV * 1.12 : GRAV;
+    let g = p.vy > 0 && p.guided <= 0 ? GRAV * 1.12 : GRAV;
     const d = this.L.drafts.find((q) => p.x > q.x && p.x < q.x + q.w && p.y < q.y0 && p.y > q.y1 - 60);
     p.glide = !p.on && this.can.glide && inp.jump && (p.vy > 0 || !!d);
     if (d && !p.on) {
@@ -169,10 +171,6 @@ export class World {
 
   move(dx, dy) {
     const p = this.p, wasOn = p.on, y0 = p.y;
-    if (p.plat) {                                         // acompanha caspa móvel
-      if (p.on) { p.x += p.plat.dx || 0; p.y += p.plat.dy || 0; }
-      p.plat = null;
-    }
     // horizontal
     let nx = clamp(p.x + dx, 20, this.L.width - 20);
     const probe = nx + Math.sign(dx) * HW, gy = this.ground(probe);
@@ -192,12 +190,6 @@ export class World {
     if (g != null && (p.y >= g || (wasOn && dy >= 0 && g - p.y < 12))) {
       p.y = g; p.on = true;
     }
-    if (dy >= 0) for (const q of this.L.plats) {
-      if (p.x > q.x - 6 && p.x < q.x + q.w + 6 && oy <= q.y + 6 && p.y >= q.y - 1) {
-        if (p.on && g < q.y) continue;
-        p.y = q.y; p.on = true; p.plat = q;
-      }
-    }
     for (const b of this.solids()) {
       if (p.x + HW > b.x && p.x - HW < b.x + b.w && p.y > b.y && p.y - HH < b.y + b.h) {
         if (dy < 0) { p.y = b.y + b.h + HH; p.vy = Math.max(0, p.vy); }
@@ -208,13 +200,14 @@ export class World {
       if (!wasOn && p.vy > 120) { this.emit('land', { x: p.x, y: p.y, v: p.vy }); p.squash = clamp(p.vy / 2600, 0.08, 0.28); }
       p.vy = 0;
       const a = this.ground(p.x - 45), b = this.ground(p.x + 45);
-      if (a != null && b != null && !p.plat && p.mode !== 'dead' && Math.abs(a - b) < 60) this.safe = { x: p.x, y: p.y };
+      if (a != null && b != null && p.mode !== 'dead' && Math.abs(a - b) < 60) this.safe = { x: p.x, y: p.y };
     }
     // caiu no escuro entre os pelos: volta ao último chão firme, sem punição
-    if (p.y > this.floorNear(p.x) + 330) {
+    const pit = this.L.pits.find((q) => p.x > q.x0 && p.x < q.x1);
+    if (p.y > (pit ? pit.bot - 40 : this.floorNear(p.x) + 330)) {
       if (p.mode === 'dead') return;
       this.emit('fall', { x: p.x, y: p.y });
-      p.x = this.safe.x; p.y = this.safe.y; p.vx = p.vy = 0; p.on = true; p.inv = 1.2; p.launched = 0; p.mode = 'free';
+      p.x = this.safe.x; p.y = this.safe.y; p.vx = p.vy = 0; p.on = true; p.inv = 1.2; p.launched = p.guided = 0; p.mode = 'free';
     }
     return y0;
   }
@@ -225,10 +218,9 @@ export class World {
     const hx = p.x, hy = p.y - 16;
     if (!(p.on && inp.y > -0.6) && inp.y < 0.7) {
       for (const r of L.ropes) {
-        if (r.cool > 0 || Math.abs(r.ax - hx) > r.L) continue;
-        const s = Math.hypot(hx - r.ax, hy - r.ay);
-        if (s < 30 || s > r.L + 14) continue;
-        const ss = Math.min(s, r.L), x = r.ax + Math.sin(r.th) * ss, y = r.ay + Math.cos(r.th) * ss;
+        const h = hy - r.ay;
+        if (r.cool > 0 || Math.abs(r.ax - hx) > r.L || h < 30 || h > r.L + 14) continue;
+        const ss = Math.min(r.L, h / Math.max(0.6, 1 - (1 - Math.cos(r.th)) * Math.min(1, h / r.L))), { x, y } = ropePt(r, ss);
         if (Math.hypot(x - hx, y - hy) < 25) {
           p.mode = 'rope'; p.ref = r; p.s = Math.min(ss, r.L - 6); p.on = false; p.t = 0; p.buf = 0;
           this.emit('grab', { x, y }); return;
@@ -252,6 +244,10 @@ export class World {
         p.mode = 'lever'; p.ref = l; p.t = 0; p.vx = p.vy = 0; this.emit('grab', t); return;
       }
     }
+    for (const v of L.vaults) {
+      if (v.cool > 0 || Math.hypot(v.x - hx, v.y - hy) > (p.guided > -0.3 && p.launched > 0 ? 44 : 32)) continue;
+      p.mode = 'vault'; p.ref = v; p.t = 0; p.vx = p.vy = 0; p.buf = 0; p.guided = 0; this.emit('grab', v); return;
+    }
     for (const s of L.slings) {
       if (s.cool > 0) continue;
       if (Math.hypot(s.x - hx, s.y - hy) < 34) {
@@ -266,7 +262,7 @@ export class World {
     const push = Math.abs(inp.x) > 0.25 && Math.sign(inp.x) === Math.sign(om);
     r.amp = toward(r.amp, push ? 0.88 : 0.5, (push ? 0.42 : 0.2) * DT);
     p.s = clamp(p.s + (Math.abs(inp.y) > 0.4 ? inp.y : 0) * 120 * DT, 40, r.L - 4);
-    p.x = r.ax + Math.sin(r.th) * p.s; p.y = r.ay + Math.cos(r.th) * p.s + 16; p.ang = -r.th;
+    const q = ropePt(r, p.s); p.x = q.x; p.y = q.y + 16; p.ang = -r.th * 1.25;
     if (p.buf > 0) {
       const v = om * p.s;
       this.release();
@@ -308,6 +304,21 @@ export class World {
       if (l.ball != null) { l.back = 3.4; const b = this.boss; if (b?.balls) b.balls[l.ball].go = true; }
       this.emit('lever', { x: l.x, y: l.y });
     }
+  }
+
+  // Pelo-alavanca: verga para trás com o peso; o salto solta a mola.
+  vault(inp) {
+    const p = this.p, v = p.ref, k = clamp(p.t / 0.45, 0, 1);
+    v.k = 1 - (1 - k) ** 3;
+    const q = vaultTip(v);
+    p.x = q.x; p.y = q.y + 14; p.face = v.dir;
+    if (p.buf > 0 && k > 0.6) {
+      this.release(); v.cool = 0.9; v.snap = 1; p.buf = 0; p.cut = false; p.t = 0;
+      p.vx = (v.tx - p.x) / v.T; p.vy = (v.ty - p.y - 0.5 * GRAV * v.T * v.T) / v.T;
+      p.guided = v.T - 0.02; p.launched = v.T + 0.3;
+      this.emit('sling', { x: p.x, y: p.y });
+    } else if (p.buf > 0) p.buf = 0.14;
+    else if (inp.y > 0.8 && p.t > 0.7) { this.release(); v.cool = 0.9; }
   }
 
   slingAim(s) {
@@ -369,6 +380,7 @@ export class World {
     }
     for (const q of L.poles) { q.cool = Math.max(0, q.cool - DT); if (this.p.ref !== q) q.sway = toward(q.sway, 0, 50 * DT); }
     for (const s of L.springs) { s.cool = Math.max(0, (s.cool || 0) - DT); if (this.p.ref !== s) s.bend = toward(s.bend, 0, 6 * DT); }
+    for (const v of L.vaults) { v.cool = Math.max(0, v.cool - DT); v.snap = Math.max(0, v.snap - DT * 1.3); if (this.p.ref !== v) v.k = toward(v.k, 0, 9 * DT); }
     for (const s of L.slings) { s.cool = Math.max(0, s.cool - DT); s.twang = Math.max(0, (s.twang || 0) - DT); }
     for (const l of L.levers) {
       l.cool = Math.max(0, l.cool - DT);
@@ -376,12 +388,6 @@ export class World {
       if (!l.done && this.p.ref !== l) l.th = toward(l.th, -0.3, 1.5 * DT);
     }
     for (const g of L.gates) if (g.go) g.open = Math.min(1, g.open + DT * 0.8);
-    for (const q of L.plats) if (q.mv) {
-      const o = Math.sin((this.t * 6.283) / q.mv.T + (q.x0 ??= q.x) * 0.01);
-      q.y0 ??= q.y;
-      const nx = q.x0 + (q.mv.dx || 0) * o, ny = q.y0 + (q.mv.dy || 0) * o;
-      q.dx = nx - q.x; q.dy = ny - q.y; q.x = nx; q.y = ny;
-    }
   }
 
   contacts(inp) {
@@ -417,7 +423,7 @@ export class World {
       if (!e.alive || Math.abs(e.x - p.x) > 900) continue;
       e.t += DT;
       if (e.type === 'louse') e.y = e.y0 + e.amp * (0.5 + 0.5 * Math.sin(e.t * 1.3)) + 20;
-      else if (e.type === 'fly') { e.x = e.x0 + Math.sin(e.t * 0.9) * 70; e.y = e.y0 + Math.sin(e.t * 2.3) * 22; e.dir = Math.cos(e.t * 0.9) > 0 ? 1 : -1; }
+      else if (e.type === 'mosq') this.mosquito(e, p);
       else if (e.type === 'hopper') {
         const g = this.ground(e.x);
         if (e.vy === 0 && e.t > 1.5) { e.vy = -430; e.dir = e.x > e.x0 ? -1 : 1; e.vx = e.dir * 90; e.t = 0; }
@@ -435,8 +441,27 @@ export class World {
       if (Math.abs(e.x - p.x) < e.w / 2 + HW && p.y > e.y - e.h && p.y - HH < e.y) {
         if (p.vy > 40 && !p.on && p.y - p.vy * DT < e.y - e.h * 0.35 || p.launched > 0.5 && p.mode === 'free') {
           e.alive = false; this.emit('squish', { x: e.x, y: e.y - e.h / 2 }); this.bounce(430, inp);
-        } else if (p.mode !== 'lever' && p.mode !== 'sling') this.hurt(e.x);
+        } else if (p.mode !== 'lever' && p.mode !== 'sling' && p.mode !== 'vault') this.hurt(e.x);
       }
+    }
+  }
+
+  // Mosquito: paira, zumbe avisando e dá uma estocada; depois volta.
+  mosquito(e, p) {
+    e.st ??= 'hover';
+    const hx = e.x0 + Math.sin(e.t * 0.8) * 60, hy = e.y0 + Math.sin(e.t * 2.1) * 16, d = Math.hypot(p.x - e.x, p.y - 12 - e.y);
+    e.q = (e.q || 0) + DT;
+    if (e.st === 'hover') {
+      e.x += (hx - e.x) * DT * 1.8; e.y += (hy - e.y) * DT * 1.8;
+      e.dir = p.x < e.x ? -1 : 1;
+      if (e.q > 2 && d < 270 && p.inv <= 0 && p.mode === 'free') { e.st = 'aim'; e.q = 0; this.emit('whine', e); }
+    } else if (e.st === 'aim') {
+      e.x -= e.dir * 22 * DT; e.y -= 16 * DT;
+      if (e.q > 0.75) { const m = Math.max(1, d); e.vx = ((p.x - e.x) / m) * 310; e.vy = ((p.y - 8 - e.y) / m) * 310; e.st = 'dart'; e.q = 0; }
+    } else {
+      e.x += e.vx * DT; e.y += e.vy * DT;
+      const g = this.ground(e.x); if (g != null && e.y > g - 4) { e.y = g - 4; e.vy = 0; }
+      if (e.q > 0.7) { e.st = 'hover'; e.q = -0.8; }
     }
   }
 
@@ -457,6 +482,12 @@ export class World {
 }
 
 export const ropeW = (r) => Math.sqrt(ROPE_G / r.L);
+// O pelo pendente é um fio só: reto na raiz e curvando rumo à ponta.
+export function ropePt(r, s) {
+  const k = Math.max(0, s / r.L), u = Math.max(0, (s + 320) / (r.L + 320));
+  return { x: r.ax + Math.sin(r.th) * r.L * u ** 2.3, y: r.ay + s * (1 - (1 - Math.cos(r.th)) * k) };
+}
+export const vaultTip = (v) => ({ x: v.x - v.dir * 84 * v.k, y: v.y + 60 * v.k });
 export function polePt(q, s) {
   const k = (s / q.H) ** 2;
   return { x: q.x + (q.lean + (q.sway || 0)) * k, y: q.by - s };

@@ -34,7 +34,7 @@ const URL = process.env.URL || 'http://localhost:8080/';
   const ending = async () => {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 } }); await p.goto(URL); await p.click('#new');
     await p.evaluate(() => { const w = __cteno.w; w.p.x = w.L.end - 80; w.p.y = w.L.endY; }); await p.keyboard.down('ArrowRight');
-    await p.waitForFunction(() => __cteno.mode === 'ending', 0, { timeout: 15000 }); await p.keyboard.up('ArrowRight'); await p.evaluate(() => { __cteno.end.t = 26.5; });
+    await p.waitForFunction(() => __cteno.mode === 'ending', 0, { timeout: 15000 }); await p.keyboard.up('ArrowRight'); await p.evaluate(() => { __cteno.end.t = 39.5; });
     await p.waitForFunction(() => __cteno.mode === 'fim', 0, { timeout: 15000 }); await p.click('#again'); check('final → fim → título', await p.isVisible('#new'));
   };
   await Promise.all([run('pc', { viewport: { width: 1280, height: 720 } }), run('celular', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), touch(), ending()]);

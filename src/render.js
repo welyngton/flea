@@ -1,6 +1,6 @@
 // Desenho: silhuetas pretas sobre névoa clara, em camadas de pelos.
 import { rng, CELL } from './level.js';
-import { polePt, leverTip, clamp } from './world.js';
+import { polePt, ropePt, vaultTip, leverTip, clamp } from './world.js';
 
 const TAU = Math.PI * 2;
 const hash = (n) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
@@ -14,6 +14,24 @@ export function hair(c, x0, y0, cx, cy, x1, y1, w) {
   c.quadraticCurveTo(cx - nx * 0.75, cy - ny * 0.75, x1, y1);
   c.quadraticCurveTo(cx + nx * 0.75, cy + ny * 0.75, x0 + nx, y0 + ny);
 }
+// Fio contínuo que passa por vários pontos, afinando de w0 a w1.
+export function strand(c, P, w0, w1) {
+  const A = [], B = [], n = P.length - 1;
+  for (let i = 0; i <= n; i++) {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(n, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], m = Math.hypot(dx, dy) || 1, w = lerp(w0, w1, (i / n) ** 1.3) / 2;
+    A.push([P[i][0] - (dy / m) * w, P[i][1] + (dx / m) * w]); B.push([P[i][0] + (dy / m) * w, P[i][1] - (dx / m) * w]);
+  }
+  const Q = [...A, ...B.reverse()]; c.moveTo(Q[0][0], Q[0][1]);
+  for (let i = 1; i < Q.length; i++) { const p = Q[i - 1], q = Q[i]; c.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); }
+  c.closePath();
+}
+const bend = (x0, y0, cx, cy, x1, y1, n = 12) => Array.from({ length: n + 1 }, (_, i) => { const k = i / n, q = 1 - k; return [q * q * x0 + 2 * q * k * cx + k * k * x1, q * q * y0 + 2 * q * k * cy + k * k * y1]; });
+// Vermelhos possíveis para vidas, gotas e pontos de descanso (?cor=claro|escuro|brasa)
+export const REDS = {
+  claro: { core: '255,176,166', mist: '255,92,82', off: '150,110,108', a: 0.62 },
+  escuro: { core: '122,6,12', mist: '78,0,8', off: '46,30,32', a: 0.8 },
+  brasa: { core: '255,120,104', mist: '168,8,18', off: '74,8,14', a: 0.72 },
+};
 const dot = (c, x, y, r) => { c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); };
 const oval = (c, x, y, a, b, r = 0) => { c.beginPath(); c.ellipse(x, y, a, b, r, 0, TAU); c.fill(); };
 function limb(c, pts, w0, w1) {
@@ -55,18 +73,20 @@ function furTile(seed, style, depth) {
   for (let i = 0; i < f; i++) strand((i / f) * TW, TH + 5, TH - (30 + R() * 70) * k, 5 * k, (R() - 0.4) * 50);
   return cv;
 }
-function glowSprite(r, g = 255) {
+function glowSprite(r, g = 255, rgb = `${g},${g},${g}`) {
   const cv = canvas(r * 2, r * 2), c = cv.getContext('2d'), gr = c.createRadialGradient(r, r, 0, r, r, r);
-  gr.addColorStop(0, `rgba(${g},${g},${g},1)`); gr.addColorStop(0.3, `rgba(${g},${g},${g},.5)`); gr.addColorStop(0.65, `rgba(${g},${g},${g},.13)`); gr.addColorStop(1, `rgba(${g},${g},${g},0)`);
+  for (const [k, a] of [[0, 1], [0.3, 0.5], [0.65, 0.13], [1, 0]]) gr.addColorStop(k, `rgba(${rgb},${a})`);
   c.fillStyle = gr; c.fillRect(0, 0, r * 2, r * 2); return cv;
 }
 
 export class Renderer {
   constructor(cv) {
     this.cv = cv; this.c = cv.getContext('2d', { alpha: false });
-    this.tiles = []; this.glow = glowSprite(128); this.dark = glowSprite(64, 0);
+    this.tiles = []; this.glow = glowSprite(128); this.setRed(new URLSearchParams(location.search).get('cor'));
     this.parts = []; this.shake = 0; this.flash = 0; this.fade = 1; this.zoom = 1; this.q = 1;
     this.cam = { x: 0, y: 0 }; this.ref = 0; this.t = 0; this.gift = null;
+    // raio de luz com bordas suaves: gaussiana que se abre para cima
+    this.ray = canvas(192, 256); { const q = this.ray.getContext('2d'), d = q.createImageData(192, 256); for (let y = 0; y < 256; y++) { const u = 1 - y / 255, w = 6 + u * 30, f = Math.min(1, u * 12) * (0.75 + 0.25 * (1 - u)); for (let x = 0; x < 192; x++) { const i = (y * 192 + x) * 4; d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; d.data[i + 3] = 190 * f * Math.exp(-(((x - 96) / w) ** 2)); } } q.putImageData(d, 0, 0); }
     const g = canvas(160, 160), gc = g.getContext('2d'), d = gc.createImageData(160, 160);
     for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 26; }
     gc.putImageData(d, 0, 0); this.grain = this.c.createPattern(g, 'repeat');
@@ -77,6 +97,13 @@ export class Renderer {
       for (const [w, h] of [[45, 100], [24, 53], [48, 106], [26, 58], [52, 116], [104, 232], [208, 464]]) { const n = canvas(w, h), q = n.getContext('2d'); q.imageSmoothingQuality = 'high'; q.drawImage(o, 0, 0, w, h); o = n; }
       return o;
     });
+  }
+  setRed(n) { this.red = REDS[n] || REDS.brasa; this.mist = glowSprite(64, 0, this.red.mist); }
+  // Brasa em névoa: um miolo pequeno dentro de fumaça vermelha que respira.
+  ember(c, x, y, r, a = 1, seed = 0) {
+    const t = this.t * 0.9 + seed; const R = this.red;
+    for (let i = 0; i < 3; i++) { const q = r * (3 + i * 0.8 + Math.sin(t + i * 2) * 0.35), ox = Math.sin(t * 0.7 + i * 2.1) * r * 0.9, oy = Math.cos(t * 0.6 + i * 1.7) * r * 0.6 - i * r * 0.5; c.globalAlpha = a * R.a * (0.75 - i * 0.17); c.drawImage(this.mist, x + ox - q, y + oy - q, q * 2, q * 2); }
+    c.globalAlpha = a; c.fillStyle = `rgb(${R.core})`; dot(c, x, y, r * 0.62); c.globalAlpha = 1;
   }
   tile(style, depth) { return (this.tiles[style * 3 + depth] ??= furTile(style * 31 + depth * 7 + 5, style, depth)); }
 
@@ -101,7 +128,7 @@ export class Renderer {
     const p = w.p, b = w.boss;
     this.shake = Math.max(0, this.shake - dt * 2.4); this.flash = Math.max(0, this.flash - dt * 2); this.fade = Math.max(0, this.fade - dt * 1.4);
     const small = Math.min(this.baseW, this.baseH) < 520;
-    const tz = b ? (b.type === 'spider' || b.type === 'tick' ? 0.74 : 0.86) : 1;
+    const fin = clamp((p.x - (w.L.hair.x0 - 700)) / 1000, 0, 1), tz = !b ? 1 - fin * 0.22 : b.type === 'spider' || b.type === 'tick' ? 0.74 : 0.86;
     this.zoom += (Math.max(tz, small ? 0.78 : 0) - this.zoom) * dt * 1.6;
     this.vw = this.baseW / this.zoom; this.vh = this.baseH / this.zoom;
     const tl = p.face * Math.min(80, this.vw * 0.12) + clamp(p.vx * 0.16, -70, 70);
@@ -128,7 +155,7 @@ export class Renderer {
     if (this.parts.length > 260) return;
     for (let i = 0; i < n; i++) {
       const a = o.up ? -Math.PI * Math.random() : TAU * Math.random(), v = (o.v || 90) * (0.3 + Math.random());
-      this.parts.push({ x: x + (Math.random() - 0.5) * (o.w || 8), y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: o.g ?? 200, k: 1.5, t: 0, l: (o.l || 0.6) * (0.6 + Math.random() * 0.8), r: (o.r || 2.4) * (0.5 + Math.random()), w: o.white });
+      this.parts.push({ x: x + (Math.random() - 0.5) * (o.w || 8), y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: o.g ?? 200, k: 1.5, t: 0, l: (o.l || 0.6) * (0.6 + Math.random() * 0.8), r: (o.r || 2.4) * (0.5 + Math.random()), w: o.white, red: o.red });
     }
   }
   event(e, w) {
@@ -138,7 +165,7 @@ export class Renderer {
       sling: () => { P(12, { v: 130, white: 1 }); this.shake = 0.15; }, spring: () => P(6, { up: 1 }), leap: () => P(4, { v: 50 }),
       squish: () => P(16, { v: 170, g: 500 }), hurt: () => { P(14, { v: 180, white: 1 }); this.shake = 0.5; },
       die: () => { P(26, { v: 200, white: 1, l: 1.2 }); this.shake = 0.7; }, fall: () => { this.fade = 0.9; }, respawn: () => { this.fade = 1; this.snap(w); },
-      drop: () => P(7, { v: 60, white: 1, g: -40 }), check: () => P(24, { v: 90, white: 1, g: -70, l: 1.4 }), heal: () => P(10, { white: 1, g: -80 }),
+      drop: () => P(7, { v: 60, red: 1, g: -40 }), check: () => P(24, { v: 90, red: 1, g: -70, l: 1.4 }), heal: () => P(10, { red: 1, g: -80 }),
       gate: () => { this.shake = 0.6; }, lever: () => P(8, { up: 1 }), boss: () => { this.shake = 0.8; }, rumble: () => { this.shake = 0.35; },
       quake: () => { P(18, { up: 1, v: 170, w: 90, r: 4, g: 400 }); this.shake = Math.max(this.shake, 0.45 * e.v); },
       clang: () => P(8, { white: 1, v: 150 }), crush: () => { this.shake = 0.9; }, bosshit: () => { P(26, { v: 260, g: 500, r: 4 }); this.flash = 0.35; this.shake = 0.6; },
@@ -179,7 +206,7 @@ export class Renderer {
     // tela
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = this.vig; c.fillRect(0, 0, W, H);
-    if (!w.boss) this.foreground(c, W, H, k, x0);
+    if (!w.boss && this.cam.x < w.L.hair.x0 - 500) this.foreground(c, W, H, k, x0);
     c.save(); c.globalAlpha = 0.55; c.translate(-Math.random() * 160, -Math.random() * 160); c.fillStyle = this.grain; c.fillRect(0, 0, W + 160, H + 160); c.restore();
     if (this.flash > 0) { c.fillStyle = `rgba(255,255,255,${this.flash * 0.5})`; c.fillRect(0, 0, W, H); }
     const dk = Math.max(this.fade, w.p.mode === 'dead' ? clamp((w.p.t - 0.7) / 0.7, 0, 1) : 0);
@@ -243,7 +270,7 @@ export class Renderer {
     c.fillStyle = 'rgba(0,0,0,.62)';
     c.beginPath();
     for (let i = Math.floor((v.x0 - 200) / 46); i < (v.x1 + 200) / 46; i++) {
-      const r = hash(i), x = i * 46 + r * 40, g = w.ground(x); if (g == null) continue;
+      const r = hash(i), x = i * 46 + r * 40, g = w.ground(x); if (g == null || x > L.hair.x0) continue;
       const big = hash(i + 0.5) > 0.82, h = big ? 260 + r * 420 : 34 + r * 84, l = (hash(i + 0.3) - 0.4) * h * 0.55, sw = Math.sin(t * 0.8 + i) * h * 0.025;
       hair(c, x, g + 8, x + l * 0.15, g - h * 0.6, x + l + sw, g - h, big ? 9 + r * 14 : 4 + r * 4);
     }
@@ -253,13 +280,12 @@ export class Renderer {
     // blocos (dobras de pele) e portões
     c.fillStyle = '#000';
     for (const b of L.blocks) if (b.x < v.x1 && b.x + b.w > v.x0) {
-      c.beginPath(); c.rect(b.x, Math.min(b.y, v.y0), b.w, b.h + (b.y - Math.min(b.y, v.y0)));
-      const by = b.y + b.h;
-      for (let i = Math.floor(Math.max(b.x, v.x0) / 13); i * 13 < Math.min(b.x + b.w, v.x1); i++) {
-        const r = hash(i + 0.7), x = i * 13, h = 8 + r * 22 + (r > 0.93 ? 60 : 0);
-        hair(c, x, by - 3, x + 2, by + h * 0.6, x + (r - 0.5) * 18 + Math.sin(t + i) * 2, by + h, 6);
+      const top = Math.min(b.y, v.y0), by = b.y + b.h, q = 90, low = (x) => { const d = Math.min(x - b.x, b.x + b.w - x); return d >= q ? by : by - q + Math.sqrt(Math.max(0, q * q - (q - d) ** 2)); };
+      c.beginPath(); c.roundRect(b.x, top, b.w, by - top, [0, 0, q, q]);
+      for (let i = Math.floor(Math.max(b.x, v.x0) / 11) + 1; i * 11 < Math.min(b.x + b.w, v.x1); i++) {
+        const r = hash(i + 0.7), x = i * 11, y = low(x), h = 7 + r * 20 + (r > 0.93 ? 60 : 0), o = x < b.x + q ? -1 : x > b.x + b.w - q ? 1 : 0;
+        hair(c, x, y - 3, x + 2 + o * 5, y + h * 0.6, x + (r - 0.5) * 16 + o * 14 + Math.sin(t + i) * 2, y + h, 5);
       }
-      for (const s of [0, 1]) for (let j = 0; j < 14; j++) { const y = by - 10 - j * 17, x = b.x + s * b.w; hair(c, x - (s ? 4 : -4), y, x + (s ? 10 : -10), y + 4, x + (s ? 1 : -1) * (14 + hash(j) * 18), y + 16, 6); }
       c.fill();
     }
     for (const g of L.gates) if (vis(g.x, 80)) this.knot(c, g.x, g.y + g.h, g.w, g.open, v);
@@ -271,19 +297,20 @@ export class Renderer {
     for (const s of L.slings) if (vis(s.x, 100)) this.sling(c, w, s);
     for (const b of w.bosses) if (!b.gone && b.x1 > v.x0 && b.x0 < v.x1 && (b === w.boss || b.dead)) this[b.type](c, b, w);
 
+    this.beam(c, L, v);
     this.terrain(c, w, v);
     c.fillStyle = '#000'; c.strokeStyle = '#000';
-    for (const q of L.plats) if (vis(q.x, 140)) this.flake(c, q);
+    for (const q of L.vaults) if (vis(q.x, 160)) this.vault(c, w, q);
     for (const s of L.springs) if (vis(s.x, 100)) this.spring(c, s);
     for (const b of L.burrs) if (vis(b.x)) this.burr(c, b);
     L.checks.forEach((q, i) => vis(q.x, 40) && this.check(c, q, i <= w.cp));
     L.drops.forEach((d, i) => {
       if (!vis(d.x) || w.drops.has(i)) return;
-      const y = d.y + Math.sin(t * 2 + i) * 3; this.light(c, d.x, y, 17, 0.5); c.fillStyle = '#fff'; dot(c, d.x, y, 2.6);
+      this.ember(c, d.x, d.y + Math.sin(t * 2 + i) * 3, 3.1, 0.95, i);
     });
     for (const e of w.foes) if (e.alive && vis(e.x)) this.foe(c, e, w);
     this.cteno(c, w);
-    for (const q of this.parts) { c.globalAlpha = 1 - q.t / q.l; c.fillStyle = q.w ? '#fff' : '#000'; dot(c, q.x, q.y, q.r); }
+    for (const q of this.parts) { c.globalAlpha = 1 - q.t / q.l; c.fillStyle = q.red ? `rgb(${this.red.mist})` : q.w ? '#fff' : '#000'; dot(c, q.x, q.y, q.r); }
     c.globalAlpha = 1;
     // névoa rasteira
     for (let i = Math.floor((v.x0 - 200) / 260); i < (v.x1 + 200) / 260; i++) {
@@ -296,46 +323,67 @@ export class Renderer {
     this.health(c, w);
   }
 
+  // Contorno dos buracos: superelipse, sem quina nenhuma.
+  hole(p) {
+    if (p.path) return p.path;
+    const cx = (p.x0 + p.x1) / 2, hw = (p.x1 - p.x0) / 2, out = [], n = 44;
+    for (let j = 0; j <= n; j++) {
+      const a = (j / n) * Math.PI, cs = Math.cos(a), top = cs > 0 ? p.y0 : p.y1, wob = Math.sin(j * 1.9 + p.x0) * 4 * Math.sin(a);
+      out.push([cx - hw * Math.sign(cs) * Math.abs(cs) ** 0.86 + wob, top + (p.bot - top) * Math.abs(Math.sin(a)) ** 0.86]);
+    }
+    return (p.path = out);
+  }
   terrain(c, w, v) {
-    const ys = w.L.ys, i0 = clamp(Math.floor(v.x0 / CELL) - 1, 0, ys.length), i1 = clamp(Math.ceil(v.x1 / CELL) + 1, 0, ys.length - 1), B = v.y1 + 40;
+    const L = w.L, ys = L.ys, B = v.y1 + 60, H = L.hair, last = Math.round(H.x0 / CELL);
+    const i0 = clamp(Math.floor(v.x0 / CELL) - 1, 0, last); let i1 = clamp(Math.ceil(v.x1 / CELL) + 1, 0, last);
+    const P = []; let i = i0;
+    if (ys[i] == null) { const p = L.pits.find((q) => q.x0 < i * CELL && q.x1 > i * CELL); i = p ? Math.round(p.x0 / CELL) : i; }
+    if (v.x0 < 0) P.push([v.x0 - 20, v.y0], [6, v.y0], [12, ys[0] - 120], [30, ys[0] - 20]);
+    const walls = [];
+    while (i <= i1) {
+      if (ys[i] != null) { P.push([i * CELL, ys[i]]); i++; continue; }
+      const p = L.pits.find((q) => q.x0 === (i - 1) * CELL); if (!p) break;
+      const h = this.hole(p); walls.push(h); for (const q of h) P.push(q); i = Math.round(p.x1 / CELL);
+    }
+    if (i > last) for (let j = 0; j < 12; j++) { const a = (j / 11) * 1.5; P.push([H.x0 - 70 - Math.sin(a) * 380, H.y0 + 78 + a * 150 + (1 - Math.cos(a)) * 1000]); }
+    if (P.length > 1) {
+      c.fillStyle = '#000'; c.beginPath(); c.moveTo(P[0][0], B); c.lineTo(P[0][0], P[0][1]);
+      for (let j = 1; j < P.length; j++) { const a = P[j - 1], b = P[j]; c.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); }
+      const e = P[P.length - 1]; c.lineTo(e[0], e[1]); c.lineTo(e[0], Math.max(B, e[1])); c.fill();
+    }
+    if (v.x1 > H.x0 - 260) {                               // o último pelo
+      const T = []; for (let x = H.x0 - 240; x <= L.end - 2; x += 20) T.push([x, w.ground(x) ?? L.endY]);
+      const n = T.length - 1, th = (k) => 74 * (1 - k) ** 1.15 + 1.5; c.beginPath(); c.moveTo(...T[0]); for (const q of T) c.lineTo(...q); c.lineTo(L.end + 16, L.endY - 3);
+      for (let j = n; j >= 0; j--) c.lineTo(T[j][0] + 4, T[j][1] + th(j / n)); c.fill();
+      c.strokeStyle = 'rgba(255,255,255,.3)'; c.lineWidth = 1; c.beginPath(); T.slice(14).forEach((q, j) => c[j ? 'lineTo' : 'moveTo'](q[0], q[1] + 2)); c.stroke();
+    }
+    // penugem curta, deitada como pelagem, na superfície e por dentro dos buracos
     c.fillStyle = '#000'; c.beginPath();
-    let open = false, last = 0;
-    if (v.x0 < 0) c.rect(v.x0 - 20, v.y0, -v.x0 + 40, B - v.y0);
-    for (let i = i0; i <= i1; i++) {
-      const y = ys[i];
-      if (y != null) {
-        if (!open) { c.moveTo(i * CELL, B); if (i > i0) for (let j = 12; j >= 0; j--) c.lineTo(i * CELL - wall(i, j), y + 12 + j * 60); open = true; }
-        c.lineTo(i * CELL, Math.min(y, B)); last = i;
-      } else if (open) { for (let j = 0; j < 13; j++) c.lineTo(last * CELL + wall(last, j), ys[last] + 12 + j * 60); c.lineTo(last * CELL, B); open = false; }
+    for (let k = Math.floor(v.x0 / 6); k * 6 < v.x1; k++) {
+      const x = k * 6, g = w.ground(x); if (g == null || x > H.x0 + 40) continue;
+      const lush = clamp((x - (H.x0 - 1500)) / 500, 0, 1), r = hash(k), h = (4 + r * 11 + (r > 0.95 ? 16 : 0)) * (1 + lush * (1.4 + r * 2.2)), sl = clamp(((w.ground(x + 8) ?? g) - g) / 8, -1.6, 1.6);
+      const near = clamp(1 - Math.abs(x - w.p.x) / 26, 0, 1) * Math.sign(x - w.p.x || 1) * 5, lean = (hash(k + 0.2) - 0.35) * 12 + sl * h * 0.6 + lush * h * 0.35;
+      hair(c, x, g + 5, x + lean * 0.3, g - h * 0.5, x + lean + Math.sin(this.t * 1.4 + k * 0.3) * 1.5 + near, g - h * (1 - Math.abs(sl) * 0.2), 3.2 + lush * 1.6);
     }
-    if (open) c.lineTo(last * CELL, B);
-    c.fill();
-    // penugem na borda e filete de luz
-    c.beginPath();
-    for (let i = Math.floor(v.x0 / 7); i * 7 < v.x1; i++) {
-      const x = i * 7, g = w.ground(x); if (g == null) continue;
-      const r = hash(i), h = 4 + r * 11 + (r > 0.95 ? 16 : 0), near = clamp(1 - Math.abs(x - w.p.x) / 26, 0, 1) * Math.sign(x - w.p.x || 1) * 5;
-      hair(c, x, g + 3, x + 1, g - h * 0.5, x + (hash(i + 0.2) - 0.35) * 12 + Math.sin(t2(this.t, i)) * 1.5 + near, g - h, 3.4);
+    for (const h of walls) for (let j = 1; j < h.length; j++) {
+      const a = h[j - 1], b = h[j], m = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(m / 7)), nx = (b[1] - a[1]) / m, ny = -(b[0] - a[0]) / m;
+      for (let q = 0; q < n; q++) {
+        const f = q / n, x = lerp(a[0], b[0], f), y = lerp(a[1], b[1], f); if (y > v.y1 || x < v.x0 || x > v.x1) continue;
+        const r = hash(j * 9 + q + a[0]), l = 6 + r * 15 + (r > 0.92 ? 14 : 0), dn = Math.abs(nx) * 0.75;
+        hair(c, x - nx * 3, y - ny * 3, x + nx * l * 0.6, y + ny * l * 0.6, x + nx * l * 0.9, y + ny * l * 0.9 + dn * l, 3.4);
+      }
     }
     c.fill();
-    for (let i = i0; i < i1; i++) {                       // pelos nas paredes dos vãos
-      if ((ys[i] == null) === (ys[i + 1] == null)) continue;
-      const s = ys[i] == null ? -1 : 1, x = (ys[i] == null ? i + 1 : i) * CELL, y = ys[i] ?? ys[i + 1];
-      c.beginPath();
-      for (let j = 0; j < 34; j++) { const r = hash(j * 3 + i), q = y + 4 + j * 15 + r * 12, l = 8 + r * r * 46; hair(c, x + s * 4, q, x + s * (10 + l * 0.7), q + 2, x + s * (10 + l), q + 12 + l * 0.6, 5 + r * 3); }
-      c.fill();
-    }
+  }
+  // O raio que cai exatamente sobre a ponta do último pelo.
+  beam(c, L, v) {
+    if (v.x1 < L.end - 1500) return;
+    const a = clamp((v.x1 - (L.end - 1500)) / 900, 0, 1) * (0.92 + 0.08 * Math.sin(this.t * 0.8));
+    c.save(); c.translate(L.end + 10, L.endY - 4); c.rotate(0.16); c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = a * 0.85; c.drawImage(this.ray, -420, -1500, 840, 1560); c.globalAlpha = a * 0.6; c.drawImage(this.ray, -170, -1500, 340, 1560); c.globalAlpha = 1;
+    c.restore(); this.light(c, L.end + 10, L.endY - 10, 150, 0.55 * a); this.light(c, L.end + 10, L.endY - 6, 46, 0.7 * a);
   }
 
-  flake(c, q) {
-    c.beginPath(); c.moveTo(q.x - 6, q.y + 2);
-    c.quadraticCurveTo(q.x + q.w * 0.3, q.y - 3, q.x + q.w + 6, q.y + 1);
-    c.lineTo(q.x + q.w * 0.86, q.y + 9); c.lineTo(q.x + q.w * 0.6, q.y + 12 + hash(q.w + (q.x0 ?? q.x)) * 7); c.lineTo(q.x + q.w * 0.3, q.y + 10); c.lineTo(q.x + 8, q.y + 12);
-    c.fill();
-    c.beginPath();                                        // presa por fios finos
-    for (const k of [0.12, 0.85]) { const x = q.x + q.w * k; hair(c, x, q.y + 4, x - 12, q.y - 150, x + 30 + k * 40, q.y - 460, 2.6); }
-    c.fill();
-  }
   knot(c, x, y, w, open, v) {
     if (open >= 1) return;
     c.fillStyle = '#000'; c.beginPath();
@@ -347,34 +395,38 @@ export class Renderer {
     }
     c.fill();
   }
-  tip(c, x, y, on = 1) { this.light(c, x, y, 13, 0.75 * on); c.fillStyle = '#fff'; c.globalAlpha = 0.9 * on; dot(c, x, y, 2); c.globalAlpha = 1; }
+  tip(c, x, y, on = 1) { this.light(c, x, y, 20, 0.42 * on * (0.85 + 0.15 * Math.sin(this.t * 2.4 + x))); }
   shine(c, pts) { c.strokeStyle = 'rgba(255,255,255,.34)'; c.lineWidth = 1; c.beginPath(); pts.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](p[0], p[1])); c.stroke(); }
 
   rope(c, w, r) {
-    const s = Math.sin(r.th), k = Math.cos(r.th), bend = -Math.cos(r.ph) * r.amp * 26;
-    const x1 = r.ax + s * r.L, y1 = r.ay + k * r.L, mx = r.ax + s * r.L * 0.5 + bend * k * 0.4, my = r.ay + k * r.L * 0.5;
-    c.fillStyle = '#000'; c.beginPath();
-    const d = hash(r.ax) > 0.5 ? 1 : -1;                  // o fio-mãe que desce da escuridão
-    hair(c, r.ax + d * 150, r.ay - 620, r.ax + d * 10, r.ay - 250, r.ax, r.ay + 40, 28);
-    hair(c, r.ax, r.ay, mx, my, x1, y1 + 8, 9);
-    c.fill(); dot(c, r.ax, r.ay, 6.5);
-    c.strokeStyle = '#000'; c.lineWidth = 3; c.beginPath(); c.moveTo(r.ax, r.ay); c.quadraticCurveTo(mx, my, x1, y1); c.stroke();
-    c.strokeStyle = 'rgba(255,255,255,.3)'; c.lineWidth = 0.9; c.beginPath(); c.moveTo(r.ax + 1.6, r.ay + 40); c.quadraticCurveTo(mx + 1.6, my, x1 + 0.6, y1 - 8); c.stroke();
-    this.tip(c, x1, y1 + 4);
+    const d = hash(r.ax) > 0.5 ? 1 : -1, P = [];
+for (let i = 12; i > 0; i--) { const u = i * 56, q = ropePt(r, -u); P.push([q.x + d * (u / 665) ** 2 * 130, r.ay - u]); }
+    const wob = Math.cos(r.ph) * r.amp * 5; for (let i = 0; i <= 14; i++) { const k = i / 14, q = ropePt(r, r.L * k); P.push([q.x - wob * Math.sin(k * Math.PI), q.y]); }
+    const e = P[P.length - 1], f = P[P.length - 2]; P.push([e[0] + (e[0] - f[0]) * 0.9, e[1] + (e[1] - f[1]) * 0.9]);
+    c.fillStyle = '#000'; c.beginPath(); strand(c, P, 24, 2.2); c.fill();
+    this.shine(c, P.slice(14).map((q) => [q[0] + 1.5, q[1]])); this.tip(c, e[0], e[1]);
   }
   pole(c, w, q) {
-    const top = polePt(q, q.H);
-    c.fillStyle = '#000'; c.beginPath(); hair(c, q.x, q.by + 240, q.x, q.by - q.H * 0.35, top.x, top.y - 14, 19); c.fill();
-    c.strokeStyle = '#000'; c.lineWidth = 5; c.lineCap = 'round'; c.beginPath();
-    const pts = []; for (let i = 0; i <= 10; i++) { const p = polePt(q, (q.H * i) / 10); pts.push([p.x + 1.4, p.y]); c[i ? 'lineTo' : 'moveTo'](p.x, p.y); }
-    c.stroke(); this.shine(c, pts.slice(4)); this.tip(c, top.x, top.y - 8);
+    const pts = [[q.x, q.by + 240]]; for (let i = 0; i <= 12; i++) { const p = polePt(q, (q.H * i) / 12); pts.push([p.x, p.y]); }
+    const e = pts[pts.length - 1]; pts.push([e[0] + (q.lean + (q.sway || 0)) * 0.12, e[1] - 26]);
+    c.fillStyle = '#000'; c.beginPath(); strand(c, pts, 21, 2.4); c.fill(); this.shine(c, pts.slice(5).map((p) => [p[0] + 1.6, p[1]])); this.tip(c, e[0], e[1] - 10);
+  }
+  // Pelo-alavanca: um pelo comum, forte, que verga sob o peso e chicoteia.
+  vault(c, w, q) {
+    const t = vaultTip(q), wh = q.snap > 0 ? Math.sin(q.snap * 26) * 34 * q.snap ** 2 : Math.sin(this.t * 1.1 + q.x) * 2.5, x = t.x + wh, held = w.p.ref === q;
+    const pit = w.L.pits.find((p) => q.x > p.x0 && q.x < p.x1), y0 = (w.ground(q.x) ?? (pit ? pit.bot : q.y + 300)) + 14;
+    const H = y0 - q.y, P = bend(q.x - 10, y0, q.x - 9 * q.dir + q.k * 30 * q.dir, y0 - H * 0.68, x, t.y, 14), e = P[14], f = P[13];
+    P.push([e[0] + (e[0] - f[0]) * 0.8, e[1] + (e[1] - f[1]) * 0.8]);
+    c.fillStyle = '#000'; c.beginPath(); strand(c, P, clamp(H * 0.09, 15, 27), 2.6); c.fill(); this.shine(c, P.slice(5).map((p) => [p[0] + 1.6, p[1]])); this.tip(c, x, t.y, 1.25);
+    if (held && w.p.t > 0.3) {
+      const X = w.p.x, Y = w.p.y, vx = (q.tx - X) / q.T, vy = (q.ty - Y - 750 * q.T * q.T) / q.T; c.fillStyle = '#fff';
+      for (let i = 1; i < 12; i++) { const u = i * 0.055 + ((this.t * 0.11) % 0.055); c.globalAlpha = 0.6 * (1 - i / 13); dot(c, X + vx * u, Y - 14 + vy * u + 750 * u * u, 2.3 - i * 0.1); } c.globalAlpha = 1;
+    }
   }
   lever(c, l) {
-    const t = leverTip(l), k = Math.sin(l.th) * l.dir;
-    c.fillStyle = '#000'; c.beginPath(); hair(c, l.x, l.y + 12, l.x - k * 14, l.y - l.H * 0.62, t.x, t.y, 17); c.fill();
-    c.strokeStyle = '#000'; c.lineWidth = 4; c.beginPath(); c.moveTo(l.x, l.y); c.quadraticCurveTo(l.x - k * 14, l.y - l.H * 0.62, t.x, t.y); c.stroke();
-    c.fillStyle = '#000'; dot(c, t.x, t.y, 8);
-    if (!l.done) { this.light(c, t.x, t.y, 24, 0.55 + 0.25 * Math.sin(this.t * 3)); c.strokeStyle = '#fff'; c.lineWidth = 1.6; c.beginPath(); c.arc(t.x, t.y, 5.5, 0, TAU); c.stroke(); }
+    const t = leverTip(l), k = Math.sin(l.th) * l.dir, P = bend(l.x, l.y + 14, l.x - k * 14, l.y - l.H * 0.62, t.x, t.y, 12);
+    c.fillStyle = '#000'; c.beginPath(); strand(c, P, 19, 4); c.fill(); this.shine(c, P.slice(3).map((p) => [p[0] + 1.6, p[1]]));
+    if (!l.done) { const p = 0.5 + 0.5 * Math.sin(this.t * 3); this.light(c, t.x, t.y, 40, 0.5 + 0.3 * p); }
   }
   sling(c, w, s) {
     const g = w.ground(s.x) ?? s.y + 80, tw = Math.sin(this.t * 60) * 9 * (s.twang || 0), a = 34, held = w.p.ref === s;
@@ -395,7 +447,7 @@ export class Renderer {
   spring(c, s) {
     const d = s.dir, b = (s.bend || 0) * 12, wob = !s.bend ? Math.sin(this.t * 2) : 0;
     c.fillStyle = '#000'; c.beginPath(); hair(c, s.x - d * 62, s.y + 22, s.x - d * 30, s.y - 14 + b, s.x + d * 34, s.y + b + wob, 17);
-    hair(c, s.x - d * 56, s.y + 22, s.x - d * 20, s.y - 4 + b, s.x + d * 26, s.y + 5 + b, 12); c.fill();
+    c.fill();
     c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 1.3; c.beginPath(); c.moveTo(s.x - d * 36, s.y + 2 + b * 0.5); c.quadraticCurveTo(s.x - d * 6, s.y - 5 + b, s.x + d * 28, s.y - 1 + b + wob); c.stroke();
     this.tip(c, s.x + d * 34, s.y + b + wob);
   }
@@ -416,10 +468,9 @@ export class Renderer {
   // Ponto de descanso: um ovo translúcido que acende.
   check(c, q, on) {
     const y = q.y - 34, p = 0.85 + 0.15 * Math.sin(this.t * 2);
-    if (on) this.light(c, q.x, y, 74, 0.6 * p);
     c.fillStyle = '#000'; c.beginPath(); hair(c, q.x - 12, q.y + 6, q.x - 16, q.y - 24, q.x - 2, q.y - 52, 9); hair(c, q.x + 12, q.y + 6, q.x + 17, q.y - 20, q.x + 4, q.y - 46, 8); c.fill();
-    c.fillStyle = on ? '#fff' : 'rgba(40,40,40,1)'; oval(c, q.x, y, 7, 10, 0.12);
-    c.strokeStyle = on ? '#fff' : 'rgba(210,210,210,.75)'; c.lineWidth = 1.3; c.beginPath(); c.ellipse(q.x, y, 7, 10, 0.12, 0, TAU); c.stroke();
+    if (on) { c.globalAlpha = 0.5 * p; c.drawImage(this.mist, q.x - 80, y - 74, 160, 148); this.ember(c, q.x, y, 11, p, q.x); }
+    else { c.globalAlpha = 0.55; c.drawImage(this.mist, q.x - 18, y - 20, 36, 40); c.globalAlpha = 0.8; c.fillStyle = `rgb(${this.red.off})`; oval(c, q.x, y, 4.5, 6.5, 0.12); c.globalAlpha = 1; }
   }
 
   eye(c, x, y, r = 1.6) { this.light(c, x, y, r * 4.5, 0.6); c.fillStyle = '#fff'; dot(c, x, y, r); }
@@ -434,10 +485,13 @@ export class Renderer {
     } else if (e.type === 'larva') {
       for (let i = 6; i >= 0; i--) { const q = Math.max(0, Math.sin(t * 3 - i * 0.7)) * 7; dot(c, d * (18 - i * 6.4), -7 - q, 7.6 - i * 0.55); }
       this.eye(c, d * 21, -9, 1.3);
-    } else if (e.type === 'fly') {
-      const f = Math.abs(Math.sin(t * 38)); oval(c, 0, -8, 10, 6.5, d * 0.2); dot(c, d * 9, -10, 5);
-      c.globalAlpha = 0.4; oval(c, -d * 3, -16 - f * 4, 5, 11 * (0.4 + f), -d * 0.6); oval(c, -d * 8, -14 - f * 4, 5, 10 * (0.4 + f), -d * 1); c.globalAlpha = 1;
-      limb(c, [[0, -4], [-d * 3, 3]], 1.4, 1); limb(c, [[4, -4], [2, 3]], 1.4, 1); this.eye(c, d * 11, -11, 1.4);
+    } else if (e.type === 'mosq') {
+      const f = Math.sin(t * 60), aim = e.st === 'aim' ? 0.35 : e.st === 'dart' ? 0.5 : 0.12, sh = e.st === 'aim' ? Math.sin(t * 55) * 1.2 : 0;
+      c.translate(sh, -11); c.scale(d, 1); c.rotate(aim);
+      c.fillStyle = 'rgba(0,0,0,.3)'; for (const s of [-1, 1]) oval(c, -9, -9 + f * s * 4, 13, 3.4, 0.5 + f * s * 0.35); c.fillStyle = '#000';
+      c.beginPath(); hair(c, 0, 0, -10, 1, -21, 8, 7); hair(c, 9, 0, 17, 3, 25, 7, 2.2); c.fill(); oval(c, 1, -1, 6, 5, 0.3); dot(c, 8, 0, 3.8);
+      for (let i = 0; i < 3; i++) limb(c, [[-1 + i * 2, 2], [-9 + i * 8, -5 + i], [-15 + i * 9 + Math.sin(t * 3 + i) * 1.5, 15 + i]], 1.3, 0.9);
+      limb(c, [[9, -2], [14, -8], [19, -9]], 1, 0.7); this.eye(c, 9.4, -0.8, 1.4);
     } else {
       const S = { mite: [13, 9, 11], hopper: [10, 11, 13], beetle: [20, 13, 15], tick: [16, 11, 12] }[e.type], w = t * (e.sp ? 9 : 0);
       for (let i = 0; i < 4; i++) for (const s of [-1, 1]) {
@@ -497,8 +551,8 @@ export class Renderer {
   health(c, w) {
     const p = w.p; this.hpShow = p.hp < w.maxHp || w.boss ? 1 : Math.max(0, (this.hpShow || 0) - 0.02);
     if (this.hpShow <= 0 || p.mode === 'dead') return;
-    const n = w.maxHp, g = 7.5; c.globalAlpha = this.hpShow * 0.9;
-    for (let i = 0; i < n; i++) { const x = p.x + (i - (n - 1) / 2) * g, y = p.y - 46; c.fillStyle = '#000'; dot(c, x, y, 3.1); c.fillStyle = i < p.hp ? '#fff' : '#555'; dot(c, x, y, i < p.hp ? 2 : 1.1); }
+    const n = w.maxHp, g = 9; c.globalAlpha = this.hpShow * 0.9;
+    for (let i = 0; i < n; i++) { const x = p.x + (i - (n - 1) / 2) * g, y = p.y - 46; if (i < p.hp) this.ember(c, x, y, 3.3, this.hpShow, i * 2); else { c.globalAlpha = this.hpShow * 0.7; c.fillStyle = `rgb(${this.red.off})`; dot(c, x, y, 1.5); } }
     c.globalAlpha = 1;
   }
 
@@ -634,9 +688,8 @@ export class Renderer {
     if (type === 'double') { const on = (tp > 0.15 && tp < 0.3) || (tp > 0.45 && tp < 0.6); jumpKey(-26, 6, on); arrow(20, 12, -Math.PI / 2); arrow(20, -4, -Math.PI / 2); }
     if (type === 'glide') { jumpKey(-26, 6, tp > 0.2 && tp < 0.95); c.beginPath(); c.arc(22, -4, 14, Math.PI, 0); c.stroke(); c.beginPath(); c.moveTo(8, -4); c.lineTo(22, 14 + 0); c.lineTo(36, -4); c.stroke(); dot(c, 22, 17, 3.6); }
     if (type === 'lever') { const q = -0.4 + 1.7 * Math.min(1, tp * 1.7), px = Math.sin(q) * 34, py = 18 - Math.cos(q) * 34; c.beginPath(); c.moveTo(0, 18); c.quadraticCurveTo(-4, 0, px, py); c.stroke(); dot(c, px, py + 5, 4.5); }
+    if (type === 'vault') { const h = tp < 0.55 ? Math.sin((tp / 0.55) * 1.57) : 0, px = -22 - h * 20, py = -18 + h * 20; c.beginPath(); c.moveTo(-26, 26); c.quadraticCurveTo(-24, 0, px, py); c.stroke(); if (tp < 0.55) dot(c, px, py + 5, 4.5); else { const k = (tp - 0.55) / 0.45; dot(c, -22 + k * 62, -18 - k * 50 + k * k * 44, 4.5); } jumpKey(36, 16, tp > 0.5 && tp < 0.75); }
     if (type === 'sling') { const q = tp < 0.55 ? Math.sin((tp / 0.55) * 1.57) * 18 : 0; c.beginPath(); c.moveTo(-42, -10); c.lineTo(-26 - q, q); c.lineTo(-10, -10); c.stroke(); if (tp < 0.55) dot(c, -26 - q, q, 4.5); else { const k = (tp - 0.55) / 0.45; dot(c, -26 + k * 56, -k * 40 + k * k * 24, 4.5); } jumpKey(32, 10, tp > 0.5 && tp < 0.75); }
     c.restore();
   }
 }
-const wall = (i, j) => (j ? 3 + hash(i * 7 + j) * 15 : 1);
-const t2 = (t, i) => t * 1.4 + i * 0.35;

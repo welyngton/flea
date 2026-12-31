@@ -79,6 +79,6 @@ function frame(now) {
     end.draw(); S.update(null, 1);
   }
 }
-title(); requestAnimationFrame(frame);
+Ending.load(); title(); requestAnimationFrame(frame);
 // acesso para os testes automatizados
 globalThis.__cteno = { get w() { return w; }, R, I, get mode() { return mode; }, get end() { return end; }, begin, setMode, World };
